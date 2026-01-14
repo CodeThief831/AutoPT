@@ -1,0 +1,38 @@
+# Security Testing Script - Ubuntu/Linux Dependencies
+# Install with: sudo apt-get install -y $(cat requirements.txt | grep -v '^#' | tr '\n' ' ')
+# Or manually install each package below
+
+# Core networking tools
+nmap
+net-tools
+iputils-ping
+iproute2
+curl
+wget
+
+# DNS and network utilities
+dnsutils
+traceroute
+whois
+
+# Firewall utilities
+ufw
+iptables
+
+# System information tools
+systemd
+lsb-release
+
+# Optional but recommended
+nmap-doc
+netcat-openbsd
+tcpdump
+telnet
+openssh-client
+
+# For SSL/TLS certificate checking
+openssl
+
+# For process and service monitoring
+procps
+systemctl

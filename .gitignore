@@ -1,0 +1,68 @@
+# Logs and temporary files
+security-logs/
+*.log
+*.txt.log
+*.tmp
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# OS specific
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# Tool outputs and artifacts
+nmap_*.txt
+sqlmap_*.txt
+hydra_*.txt
+nikto_*.txt
+gobuster_*.txt
+john_*.txt
+ssl_*.txt
+hashcat_*.txt
+report_*.html
+
+# Report outputs
+*.json
+*.csv
+*.xlsx
+
+# Sensitive data - DO NOT COMMIT
+*.pem
+*.key
+*.crt
+*.pfx
+credentials*.txt
+secrets*.txt
+auth*.txt
+
+# Backup files
+*.bak
+*.backup
+*.orig
+
+# Git
+.git/
+
