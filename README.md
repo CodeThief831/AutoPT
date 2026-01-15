@@ -1,4 +1,15 @@
-# WiFi Security Testing & Exploitation Script
+# AutoPT - Automated Penetration Testing Framework
+
+## 🚀 NEW: Passive-First Scanning & Auto Vulnerability Detection
+
+**Latest Features:**
+- 🔍 **Passive Mode by Default** - Safe, non-intrusive reconnaissance
+- 📁 **Organized Output Directories** - All results in timestamped folders
+- ⚠️ **Automatic Vulnerability Detection** - Real-time security findings
+- 🎯 **Intelligent Scan Modes** - Passive → Active → Aggressive → Exploit
+- 📊 **Vulnerability Reports** - Detailed findings with remediation guidance
+
+---
 
 ## ⚠️ IMPORTANT DISCLAIMER
 
@@ -12,6 +23,26 @@
 ---
 
 ## 📋 Features
+
+### 🎯 NEW: Intelligent Scan Modes
+- ⭐ **Passive Mode (Default)** - Host discovery only, no port scanning
+- ⭐ **Active Mode** - Port scanning with service detection
+- ⭐ **Aggressive Mode** - Full port scan + vulnerability testing
+- ⭐ **Exploit Mode** - Active exploitation and penetration testing
+
+### 📁 NEW: Organized Output Structure
+- ⭐ **Timestamped Directories** - Each scan in separate folder
+- ⭐ **Nmap Results** - Organized in nmap/ subdirectory
+- ⭐ **Exploit Outputs** - Stored in exploits/ subdirectory
+- ⭐ **Vulnerability Reports** - Automatic VULNERABILITIES_*.txt file
+- ⭐ **HTML Reports** - Professional security assessment reports
+
+### ⚠️ NEW: Automatic Vulnerability Detection
+- ⭐ **Real-time Analysis** - Detects vulnerabilities during scan
+- ⭐ **Severity Ratings** - CRITICAL, HIGH, MEDIUM, LOW
+- ⭐ **Color-Coded Alerts** - Visual vulnerability indicators
+- ⭐ **Remediation Guidance** - Specific fix recommendations
+- ⭐ **Comprehensive Reports** - Detailed vulnerability documentation
 
 ### Auto-Detection
 - ✅ Automatic local IP detection
@@ -48,6 +79,8 @@
 - ✅ Detailed logging with timestamps
 - ✅ HTML report generation
 - ✅ Structured output organization
+- ⭐ **NEW: Vulnerability-specific reports**
+- ⭐ **NEW: Organized directory structure**
 - ✅ Exploit test results documentation
 
 ---
@@ -130,39 +163,77 @@ sudo apt-get install -y \
 ```
 
 #### Run the script:
+
+**🔵 Passive Mode (Recommended First Step):**
 ```bash
-# Make executable
-chmod +x security-test.sh
+# Safe, non-intrusive reconnaissance
+./security-test.sh --passive
 
-# Run with auto-detection (basic scan)
-sudo ./security-test.sh
+# Or simply (passive is default):
+./security-test.sh
+```
 
-# Run with specific network
-sudo ./security-test.sh "192.168.1.0/24"
+**🟢 Active/Basic Mode:**
+```bash
+# Port scanning with service detection
+./security-test.sh --active
 
-# Run full aggressive Nmap scan
-sudo ./security-test.sh "192.168.1.0/24" --full
+# Scan specific network
+./security-test.sh --basic 192.168.1.0/24
+```
 
-# Exploit testing on single host
-sudo ./security-test.sh "192.168.1.100" --exploit
+**🟠 Aggressive Mode:**
+```bash
+# Full port scan + vulnerability detection
+sudo ./security-test.sh --aggressive 192.168.1.0/24
+```
 
-# Combined: Full scan + Exploit testing
-sudo ./security-test.sh "192.168.1.100" --full --exploit
+**🔴 Exploit Mode:**
+```bash
+# Active exploitation testing (requires authorization!)
+sudo ./security-test.sh --exploit 192.168.1.100
+```
+
+**Example Workflow:**
+```bash
+# Step 1: Passive scan (safe)
+./security-test.sh --passive
+
+# Step 2: Check for vulnerabilities
+cat ~/security-tests/scan_*/VULNERABILITIES_*.txt
+
+# Step 3: If authorized, active scan
+./security-test.sh --active 192.168.1.0/24
+
+# Step 4: If issues found, aggressive scan
+sudo ./security-test.sh --aggressive 192.168.1.100
+
+# Step 5: If authorized, exploit testing
+sudo ./security-test.sh --exploit 192.168.1.100
 ```
 
 ---
 
 ## 📊 Scan Types Explained
 
-### Basic Scan
-- Ping scan to discover active hosts
-- Fastest option
-- Good for initial reconnaissance
+### 🔵 Passive Scan (NEW - Default)
+- **Host discovery only**
+- No port scanning
+- Non-intrusive
+- Safe for production networks
+- **Recommended first step**
 
-### Aggressive Scan
+### 🟢 Basic/Active Scan
+- Top 1000 ports
+- Service version detection
+- Faster than full scan
+- Good for routine checks
+
+### 🟠 Aggressive Scan
+- All 65535 ports
 - OS detection
 - Service version detection
-- All ports (1-65535)
+- Vulnerability scanning (NSE scripts)
 - More detailed but slower
 
 ### Vulnerability Scan

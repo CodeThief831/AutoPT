@@ -18,14 +18,26 @@ set +e  # Don't exit on error - we want to continue with available tools
 
 LOG_DIR="${HOME}/security-tests"
 TIMESTAMP=$(date +%Y-%m-%d_%H%M%S)
-LOG_FILE="${LOG_DIR}/security-test_${TIMESTAMP}.log"
-REPORT_FILE="${LOG_DIR}/report_${TIMESTAMP}.html"
+SCAN_DIR="${LOG_DIR}/scan_${TIMESTAMP}"
+LOG_FILE="${SCAN_DIR}/security-test_${TIMESTAMP}.log"
+REPORT_FILE="${SCAN_DIR}/report_${TIMESTAMP}.html"
+VULN_FILE="${SCAN_DIR}/VULNERABILITIES_${TIMESTAMP}.txt"
 
-# Create logs directory
+# Scan mode: passive, active, aggressive, exploit
+SCAN_MODE="passive"
+
+# Create logs directory structure
 mkdir -p "$LOG_DIR"
+mkdir -p "$SCAN_DIR"
+mkdir -p "${SCAN_DIR}/nmap"
+mkdir -p "${SCAN_DIR}/exploits"
+mkdir -p "${SCAN_DIR}/reports"
+
+# Initialize vulnerability counter
+VULN_COUNT=0
 
 # ============================================================================
-# LOGGING FUNCTION
+# LOGGING FUNCTIONS
 # ============================================================================
 
 log_message() {
@@ -35,6 +47,47 @@ log_message() {
     
     echo "$log_entry"
     echo "$log_entry" >> "$LOG_FILE"
+}
+
+log_vulnerability() {
+    local severity="$1"
+    local title="$2"
+    local description="$3"
+    local recommendation="$4"
+    
+    ((VULN_COUNT++))
+    
+    local vuln_entry="
+========================================
+VULNERABILITY #$VULN_COUNT - $severity
+========================================
+Title: $title
+Description: $description
+Recommendation: $recommendation
+Detected: $(date '+%Y-%m-%d %H:%M:%S')
+========================================
+"
+    
+    echo "$vuln_entry" >> "$VULN_FILE"
+    log_message "[$severity] $title" "ALERT"
+    
+    # Also log to console with color if terminal supports it
+    if [ -t 1 ]; then
+        case "$severity" in
+            CRITICAL)
+                echo -e "\033[1;31m[!] CRITICAL: $title\033[0m"
+                ;;
+            HIGH)
+                echo -e "\033[1;33m[!] HIGH: $title\033[0m"
+                ;;
+            MEDIUM)
+                echo -e "\033[1;33m[*] MEDIUM: $title\033[0m"
+                ;;
+            LOW)
+                echo -e "\033[1;34m[*] LOW: $title\033[0m"
+                ;;
+        esac
+    fi
 }
 
 # ============================================================================
@@ -173,31 +226,143 @@ check_nmap() {
 
 run_nmap_scan() {
     local target="$1"
-    local scan_type="${2:-basic}"
-    local nmap_log="${LOG_DIR}/nmap_${TIMESTAMP}_${scan_type}.txt"
+    local scan_type="${2:-passive}"
     
-    log_message "Starting Nmap scan on target: $target (Type: $scan_type)" "SCAN"
+    local nmap_log="${SCAN_DIR}/nmap/nmap_${TIMESTAMP}_${scan_type}.txt"
+    local nmap_xml="${SCAN_DIR}/nmap/nmap_${TIMESTAMP}_${scan_type}.xml"
+    
+    log_message "Running Nmap $scan_type scan on $target..." "SCAN"
     
     case "$scan_type" in
+        passive)
+            # Passive reconnaissance - no port scanning, just host discovery
+            log_message "PASSIVE: Host discovery only (no port scanning)" "INFO"
+            nmap -sn -PE -PP "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
+            ;;
         basic)
-            log_message "Running basic ping scan..." "INFO"
-            sudo nmap -sn "$target" -oG "$nmap_log" 2>&1 || true
+            # Basic scan - top 1000 ports only
+            log_message "BASIC: Scanning top 1000 ports with service detection" "INFO"
+            sudo nmap -sV -T3 "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || \
+                nmap -sV -T3 "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
             ;;
         aggressive)
-            log_message "Running aggressive scan (OS detection, service version)..." "INFO"
-            sudo nmap -A -p- "$target" -oG "$nmap_log" 2>&1 || true
+            log_message "AGGRESSIVE: Full port scan with OS detection" "INFO"
+            sudo nmap -A -T4 -p- "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || \
+                nmap -A -T4 "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
             ;;
         vuln)
-            log_message "Running vulnerability scan..." "INFO"
-            sudo nmap --script vuln "$target" -oG "$nmap_log" 2>&1 || true
+            log_message "VULN: Running vulnerability detection scripts" "INFO"
+            sudo nmap --script vuln "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || \
+                nmap --script vuln "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
             ;;
         services)
-            log_message "Scanning for running services..." "INFO"
-            sudo nmap -sV "$target" -p 1-65535 -oG "$nmap_log" 2>&1 || true
+            log_message "SERVICES: Scanning all 65535 ports for services" "INFO"
+            sudo nmap -sV "$target" -p 1-65535 -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || \
+                nmap -sV "$target" -p 1-65535 -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
+            ;;
+        *)
+            log_message "DEFAULT: Running service version detection" "INFO"
+            nmap -sV "$target" -oN "$nmap_log" -oX "$nmap_xml" 2>&1 || true
             ;;
     esac
     
     log_message "Nmap scan completed. Results saved to: $nmap_log" "SUCCESS"
+    
+    # Analyze nmap results for vulnerabilities
+    analyze_nmap_results "$nmap_log"
+}
+
+analyze_nmap_results() {
+    local nmap_file="$1"
+    
+    if [ ! -f "$nmap_file" ]; then
+        return
+    fi
+    
+    log_message "Analyzing scan results for vulnerabilities..." "INFO"
+    
+    # Check for open dangerous ports
+    if grep -q "23/tcp.*open" "$nmap_file"; then
+        log_vulnerability "HIGH" "Telnet Service Detected" \
+            "Port 23 (Telnet) is open. Telnet transmits data in plaintext including passwords." \
+            "Disable Telnet service and use SSH (port 22) instead."
+    fi
+    
+    if grep -q "21/tcp.*open" "$nmap_file"; then
+        log_vulnerability "MEDIUM" "FTP Service Detected" \
+            "Port 21 (FTP) is open. FTP may transmit credentials in plaintext." \
+            "Use SFTP or FTPS instead of plain FTP."
+    fi
+    
+    if grep -q "3389/tcp.*open" "$nmap_file"; then
+        log_vulnerability "MEDIUM" "RDP Service Exposed" \
+            "Port 3389 (RDP) is open and accessible from network." \
+            "Restrict RDP access to specific IPs via firewall or use VPN. Enable Network Level Authentication (NLA)."
+    fi
+    
+    if grep -q "445/tcp.*open" "$nmap_file"; then
+        log_vulnerability "HIGH" "SMB Service Exposed" \
+            "Port 445 (SMB) is open. Vulnerable to various attacks (EternalBlue, SMBGhost, etc.)." \
+            "Restrict SMB access to internal network only, apply latest security patches, disable SMBv1."
+    fi
+    
+    if grep -q "3306/tcp.*open" "$nmap_file"; then
+        log_vulnerability "HIGH" "MySQL Database Exposed" \
+            "Port 3306 (MySQL) is open to network access. Database should not be publicly accessible." \
+            "Bind MySQL to localhost (127.0.0.1) only or restrict access via firewall rules."
+    fi
+    
+    if grep -q "5432/tcp.*open" "$nmap_file"; then
+        log_vulnerability "HIGH" "PostgreSQL Database Exposed" \
+            "Port 5432 (PostgreSQL) is open to network access. Database should not be publicly accessible." \
+            "Bind PostgreSQL to localhost only or restrict access via firewall rules."
+    fi
+    
+    if grep -q "27017/tcp.*open" "$nmap_file"; then
+        log_vulnerability "CRITICAL" "MongoDB Database Exposed" \
+            "Port 27017 (MongoDB) is open. MongoDB instances are frequently targeted by attackers." \
+            "Bind to localhost only, enable authentication, and use firewall rules to restrict access."
+    fi
+    
+    if grep -q "6379/tcp.*open" "$nmap_file"; then
+        log_vulnerability "CRITICAL" "Redis Database Exposed" \
+            "Port 6379 (Redis) is open. Redis has no authentication by default." \
+            "Bind to localhost, enable authentication with strong password, use firewall rules."
+    fi
+    
+    # Check for weak SSL/TLS
+    if grep -qi "SSLv2\|SSLv3" "$nmap_file"; then
+        log_vulnerability "CRITICAL" "Weak SSL/TLS Protocol Detected" \
+            "SSLv2 or SSLv3 protocols detected. These protocols have known critical vulnerabilities (POODLE, DROWN)." \
+            "Disable SSLv2 and SSLv3. Use only TLS 1.2 or TLS 1.3."
+    fi
+    
+    # Check for anonymous FTP
+    if grep -qi "Anonymous FTP login allowed" "$nmap_file"; then
+        log_vulnerability "HIGH" "Anonymous FTP Access" \
+            "FTP server allows anonymous login without credentials. Sensitive data may be exposed." \
+            "Disable anonymous FTP access and require authentication for all users."
+    fi
+    
+    # Check for weak ciphers
+    if grep -qi "export.*cipher\|weak.*cipher\|NULL.*cipher" "$nmap_file"; then
+        log_vulnerability "HIGH" "Weak Cryptographic Ciphers" \
+            "Weak or export-grade cipher suites detected. These can be broken by attackers." \
+            "Configure server to use only strong cipher suites (AES-GCM, ChaCha20-Poly1305)."
+    fi
+    
+    # Check for outdated services
+    if grep -qi "Apache/[12]\." "$nmap_file"; then
+        log_vulnerability "MEDIUM" "Outdated Apache Web Server" \
+            "Apache 1.x or 2.x detected which may have known vulnerabilities." \
+            "Update to latest Apache version and apply all security patches."
+    fi
+    
+    if grep -qi "OpenSSH.*[1-6]\." "$nmap_file"; then
+        log_vulnerability "MEDIUM" "Outdated OpenSSH Version" \
+            "Older OpenSSH version detected which may have known vulnerabilities." \
+            "Update OpenSSH to version 7.0 or later."
+    fi
 }
 
 # ============================================================================
@@ -355,16 +520,24 @@ test_sql_injection() {
     log_message "Testing for SQL Injection vulnerabilities..." "SCAN"
     
     if command -v sqlmap &> /dev/null; then
-        local sqlmap_log="${LOG_DIR}/sqlmap_${TIMESTAMP}.txt"
+        local sqlmap_log="${SCAN_DIR}/exploits/sqlmap_${TIMESTAMP}.txt"
         log_message "Running SQLmap on $target..." "INFO"
         
         # Test common HTTP ports
         for port in 80 8080 8000 3000; do
             if nc -z -w 1 "$target" "$port" 2>/dev/null; then
                 log_message "Found open HTTP service on port $port" "ALERT"
-                sqlmap -u "http://$target:$port/" --batch --risk=1 --level=1 -oG "$sqlmap_log" 2>&1 || true
+                sqlmap -u "http://$target:$port/" --batch --risk=1 --level=1 --output-dir="${SCAN_DIR}/exploits/sqlmap_port${port}" 2>&1 | tee -a "$sqlmap_log" || true
+                
+                # Check if vulnerabilities were found
+                if grep -qi "vulnerable\|injection" "$sqlmap_log" 2>/dev/null; then
+                    log_vulnerability "CRITICAL" "SQL Injection Vulnerability Detected" \
+                        "SQLmap detected potential SQL injection on http://$target:$port/" \
+                        "Implement parameterized queries, input validation, and WAF protection."
+                fi
             fi
         done
+        log_message "SQLmap results saved to: $sqlmap_log" "SUCCESS"
     else
         log_message "SQLmap not installed. Install with: sudo apt-get install sqlmap" "WARNING"
     fi
@@ -385,6 +558,7 @@ test_default_credentials() {
     
     if command -v hydra &> /dev/null; then
         log_message "Running Hydra for credential testing..." "INFO"
+        local hydra_log="${SCAN_DIR}/exploits/hydra_${TIMESTAMP}.txt"
         
         for service in "${services[@]}"; do
             IFS=":" read -r port user pass <<< "$service"
@@ -394,10 +568,18 @@ test_default_credentials() {
                 
                 # Test SSH
                 if [ "$port" = "22" ]; then
-                    hydra -l "$user" -p "$pass" -s "$port" ssh://"$target" -t 1 -o "${LOG_DIR}/hydra_ssh_${TIMESTAMP}.txt" 2>&1 || true
+                    hydra -l "$user" -p "$pass" -s "$port" ssh://"$target" -t 1 -o "${SCAN_DIR}/exploits/hydra_ssh_${TIMESTAMP}.txt" 2>&1 | tee -a "$hydra_log" || true
+                    
+                    # Check if credentials worked
+                    if grep -qi "valid password\|login:" "${SCAN_DIR}/exploits/hydra_ssh_${TIMESTAMP}.txt" 2>/dev/null; then
+                        log_vulnerability "CRITICAL" "Default SSH Credentials Found" \
+                            "SSH service on port $port accepts default credentials ($user:$pass)" \
+                            "Change all default passwords immediately. Implement strong password policy and consider SSH key-based authentication."
+                    fi
                 fi
             fi
         done
+        log_message "Hydra results saved to: $hydra_log" "SUCCESS"
     else
         log_message "Hydra not installed. Install with: sudo apt-get install hydra" "WARNING"
     fi
@@ -409,6 +591,7 @@ test_weak_ssl() {
     
     # Test for SSL/TLS on common ports
     local ssl_ports=(443 8443 9443)
+    local ssl_log="${SCAN_DIR}/exploits/ssl_analysis_${TIMESTAMP}.txt"
     
     for port in "${ssl_ports[@]}"; do
         if nc -z -w 1 "$target" "$port" 2>/dev/null; then
@@ -416,13 +599,26 @@ test_weak_ssl() {
             
             # Get certificate information
             echo | openssl s_client -connect "$target:$port" 2>/dev/null | \
-            openssl x509 -noout -text 2>/dev/null >> "${LOG_DIR}/ssl_${target}_${port}_${TIMESTAMP}.txt" || true
+            openssl x509 -noout -text 2>/dev/null >> "${SCAN_DIR}/exploits/ssl_cert_${target}_${port}_${TIMESTAMP}.txt" || true
             
             # Check SSL version and ciphers
             openssl s_client -connect "$target:$port" -cipher 'ALL' < /dev/null 2>&1 | \
-            grep "Cipher" >> "${LOG_DIR}/ssl_ciphers_${TIMESTAMP}.txt" || true
+            grep "Cipher" >> "$ssl_log" || true
             
-            log_message "SSL certificate info saved to: ${LOG_DIR}/ssl_${target}_${port}_${TIMESTAMP}.txt" "INFO"
+            log_message "SSL certificate info saved to: ${SCAN_DIR}/exploits/ssl_cert_${target}_${port}_${TIMESTAMP}.txt" "INFO"
+            
+            # Check for weak protocols
+            if echo | openssl s_client -connect "$target:$port" -ssl3 2>&1 | grep -q "Cipher"; then
+                log_vulnerability "CRITICAL" "SSLv3 Protocol Enabled" \
+                    "Server on port $port supports insecure SSLv3 protocol (POODLE attack)" \
+                    "Disable SSLv3 support. Use TLS 1.2 or TLS 1.3 only."
+            fi
+            
+            if echo | openssl s_client -connect "$target:$port" -tls1 2>&1 | grep -q "Cipher"; then
+                log_vulnerability "HIGH" "TLS 1.0 Protocol Enabled" \
+                    "Server on port $port supports outdated TLS 1.0 protocol" \
+                    "Disable TLS 1.0. Use TLS 1.2 or TLS 1.3 only."
+            fi
         fi
     done
 }
@@ -523,19 +719,49 @@ main() {
     
     log_message "========================================" "HEADER"
     log_message "WiFi Security Testing Script Started" "HEADER"
+    log_message "Scan Directory: $SCAN_DIR" "HEADER"
     log_message "========================================" "HEADER"
+    
+    # Parse arguments
+    local exploit_mode=false
+    local target=""
+    
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --passive)
+                SCAN_MODE="passive"
+                shift
+                ;;
+            --active|--basic)
+                SCAN_MODE="active"
+                shift
+                ;;
+            --aggressive)
+                SCAN_MODE="aggressive"
+                shift
+                ;;
+            --exploit)
+                exploit_mode=true
+                SCAN_MODE="exploit"
+                shift
+                ;;
+            *)
+                target="$1"
+                shift
+                ;;
+        esac
+    done
+    
+    log_message "Scan Mode: $SCAN_MODE" "INFO"
     
     # Check for required dependencies
     log_message "Checking dependencies..." "INFO"
     check_dependencies
     
     # Authorization check
-    log_message "REMINDER: Ensure you have written authorization to test this network!" "ALERT"
+    log_message "⚠️  REMINDER: Ensure you have written authorization to test this network!" "ALERT"
     
-    # Check if exploit mode is requested
-    local exploit_mode=false
-    if [ "$2" = "--exploit" ]; then
-        exploit_mode=true
+    if [ "$exploit_mode" = "true" ]; then
         log_message "Running in EXPLOIT MODE" "ALERT"
     fi
     
@@ -575,20 +801,35 @@ main() {
     
     # Nmap scanning
     if check_nmap; then
-        TARGET="${1:-$(detect_local_ip)/24}"
+        TARGET="${target:-$(detect_local_ip)/24}"
         log_message "Running Nmap scan on: $TARGET" "INFO"
+        log_message "Scan mode: $SCAN_MODE" "INFO"
         
-        if [ "$FullScan" = "true" ]; then
-            run_nmap_scan "$TARGET" "aggressive"
-            run_nmap_scan "$TARGET" "vuln"
-        else
-            run_nmap_scan "$TARGET" "basic"
-        fi
+        case "$SCAN_MODE" in
+            passive)
+                log_message "PASSIVE SCAN: Non-intrusive reconnaissance only" "INFO"
+                run_nmap_scan "$TARGET" "passive"
+                ;;
+            active)
+                log_message "ACTIVE SCAN: Port scanning enabled" "INFO"
+                run_nmap_scan "$TARGET" "basic"
+                ;;
+            aggressive)
+                log_message "AGGRESSIVE SCAN: Full port scan with OS detection" "ALERT"
+                run_nmap_scan "$TARGET" "aggressive"
+                run_nmap_scan "$TARGET" "vuln"
+                ;;
+            exploit)
+                log_message "EXPLOIT MODE: Active vulnerability testing" "ALERT"
+                run_nmap_scan "$TARGET" "aggressive"
+                run_nmap_scan "$TARGET" "vuln"
+                ;;
+        esac
     fi
     
     # Exploit testing if requested
     if [ "$exploit_mode" = "true" ]; then
-        EXPLOIT_TARGET="${1:-$(detect_local_ip)}"
+        EXPLOIT_TARGET="${target:-$(detect_local_ip)}"
         log_message "Starting exploit testing on: $EXPLOIT_TARGET" "ALERT"
         
         # Extract single IP if CIDR notation given
@@ -605,9 +846,46 @@ main() {
     
     log_message "========================================" "HEADER"
     log_message "Security assessment completed!" "HEADER"
+    log_message "Scan Mode: $SCAN_MODE" "HEADER"
+    log_message "Scan Directory: $SCAN_DIR" "HEADER"
     log_message "Log file: $LOG_FILE" "HEADER"
     log_message "Report: $REPORT_FILE" "HEADER"
+    
+    if [ "$VULN_COUNT" -gt 0 ]; then
+        log_message "========================================" "HEADER"
+        log_message "⚠️  VULNERABILITIES FOUND: $VULN_COUNT" "ALERT"
+        log_message "Vulnerability Report: $VULN_FILE" "ALERT"
+        log_message "========================================" "HEADER"
+        
+        echo ""
+        echo "========================================"
+        echo "⚠️  VULNERABILITY SUMMARY"
+        echo "========================================"
+        if [ -f "$VULN_FILE" ]; then
+            cat "$VULN_FILE"
+        fi
+        echo "========================================"
+        echo "Total Vulnerabilities: $VULN_COUNT"
+        echo "Full Report: $VULN_FILE"
+        echo "========================================"
+    else
+        log_message "✓ No major vulnerabilities detected" "SUCCESS"
+    fi
+    
     log_message "========================================" "HEADER"
+    
+    echo ""
+    echo "📁 All outputs saved to: $SCAN_DIR"
+    echo "   ├── Logs: $LOG_FILE"
+    echo "   ├── Nmap Results: ${SCAN_DIR}/nmap/"
+    if [ "$exploit_mode" = "true" ]; then
+        echo "   ├── Exploit Results: ${SCAN_DIR}/exploits/"
+    fi
+    if [ "$VULN_COUNT" -gt 0 ]; then
+        echo "   ├── Vulnerabilities: $VULN_FILE"
+    fi
+    echo "   └── HTML Report: $REPORT_FILE"
+    echo ""
 }
 
 # Run main function
